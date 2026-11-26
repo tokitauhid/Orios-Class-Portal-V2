@@ -380,6 +380,8 @@ CREATE TABLE IF NOT EXISTS public.exams (
   exam_date TIMESTAMP WITH TIME ZONE NOT NULL,
   resource_type TEXT CHECK (resource_type IN ('note', 'assignment', 'lab_report', 'file', 'none')) DEFAULT 'none',
   resource_id INTEGER,
+  attachments JSONB DEFAULT '[]'::jsonb,
+  linked_resources JSONB DEFAULT '[]'::jsonb,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 

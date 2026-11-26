@@ -46,11 +46,11 @@ export default function AdminCrudPage({
     setDrawerOpen(true);
   }
 
-  function handleSubmit(formData) {
+  async function handleSubmit(formData) {
     if (editingItem) {
-      onUpdate?.({ ...editingItem, ...formData });
+      await onUpdate?.({ ...editingItem, ...formData });
     } else {
-      onAdd?.({ ...formData, id: Date.now() });
+      await onAdd?.({ ...formData, id: Date.now() });
     }
     setDrawerOpen(false);
     setEditingItem(null);

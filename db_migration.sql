@@ -82,3 +82,17 @@ SET attachments = jsonb_build_array(
   )
 )
 WHERE url IS NOT NULL AND url <> '' AND (attachments IS NULL OR jsonb_array_length(attachments) = 0);
+
+-- 9. Add attachments and linked_resources JSONB columns to exams
+ALTER TABLE public.exams ADD COLUMN IF NOT EXISTS attachments JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.exams ADD COLUMN IF NOT EXISTS linked_resources JSONB DEFAULT '[]'::jsonb;
+
+-- 10. Migrate existing single resource_type/resource_id into linked_resources array
+UPDATE public.exams
+SET linked_resources = jsonb_build_array(
+  jsonb_build_object('type', resource_type, 'id', resource_id)
+)
+WHERE resource_type IS NOT NULL
+  AND resource_type <> 'none'
+  AND resource_id IS NOT NULL
+  AND (linked_resources IS NULL OR jsonb_array_length(linked_resources) = 0);

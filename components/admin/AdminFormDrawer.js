@@ -1,7 +1,10 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { X, Upload } from "lucide-react";
+import { X, Upload, Loader2, AlertCircle } from "lucide-react";
+import AttachmentsField from "@/components/admin/AttachmentsField";
+import { createClient } from "@/lib/supabase/client";
+import { uploadAttachments } from "@/lib/download";
 
 /**
  * Universal slide-in form drawer for admin CRUD.
@@ -9,19 +12,27 @@ import { X, Upload } from "lucide-react";
  * Props:
  *  - isOpen: boolean
  *  - onClose: () => void
- *  - onSubmit: (formData) => void
+ *  - onSubmit: (formData) => void | Promise<void>
  *  - title: string
  *  - fields: [{ key, label, type, options?, placeholder?, required? }]
- *    types: "text", "textarea", "select", "date", "number", "file", "toggle", "multi-select"
+ *    types: "text", "textarea", "select", "date", "number", "file", "attachments", "toggle", "multi-select"
  *  - initialData: object | null (null = add mode, object = edit mode)
  */
 export default function AdminFormDrawer({ isOpen, onClose, onSubmit, title, fields = [], initialData = null }) {
   const [formData, setFormData] = useState({});
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [savePhase, setSavePhase] = useState("");
+  const [uploadProgress, setUploadProgress] = useState({ completed: 0, total: 0 });
+  const [submitError, setSubmitError] = useState("");
   const isEditing = !!initialData;
 
   // Initialize form data when drawer opens
   useEffect(() => {
     if (isOpen) {
+      setIsSubmitting(false);
+      setSavePhase("");
+      setUploadProgress({ completed: 0, total: 0 });
+      setSubmitError("");
       if (initialData) {
         setFormData({ ...initialData });
       } else {
@@ -29,7 +40,7 @@ export default function AdminFormDrawer({ isOpen, onClose, onSubmit, title, fiel
         const defaults = {};
         fields.forEach((f) => {
           if (f.type === "toggle") defaults[f.key] = false;
-          else if (f.type === "multi-select") defaults[f.key] = [];
+          else if (f.type === "multi-select" || f.type === "attachments") defaults[f.key] = [];
           else defaults[f.key] = f.defaultValue ?? "";
         });
         setFormData(defaults);
@@ -47,14 +58,73 @@ export default function AdminFormDrawer({ isOpen, onClose, onSubmit, title, fiel
     return () => { document.body.style.overflow = ""; };
   }, [isOpen]);
 
+  // Warn user before closing tab/window mid-upload or mid-save
+  useEffect(() => {
+    if (!isSubmitting) return;
+    const handleBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [isSubmitting]);
+
   function handleChange(key, value) {
     setFormData((prev) => ({ ...prev, [key]: value }));
   }
 
-  function handleSubmit(e) {
+  async function handleSubmit(e) {
     e.preventDefault();
-    onSubmit(formData);
-    onClose();
+    if (isSubmitting) return;
+
+    // Validate required attachments fields before starting any uploads
+    for (const field of fields) {
+      if (field.type === "attachments" && field.required) {
+        const list = Array.isArray(formData[field.key]) ? formData[field.key] : [];
+        const hasValidItem = list.some(
+          (att) => att && ((att.file && typeof att.file !== "string") || (typeof att.url === "string" && att.url.trim() !== ""))
+        );
+        if (!hasValidItem) {
+          setSubmitError("Please add at least one attachment.");
+          return;
+        }
+      }
+    }
+
+    setSubmitError("");
+    setIsSubmitting(true);
+
+    try {
+      const resolvedFormData = { ...formData };
+      const attachmentFields = fields.filter((f) => f.type === "attachments");
+
+      if (attachmentFields.length > 0) {
+        const supabase = createClient();
+        for (const field of attachmentFields) {
+          const list = Array.isArray(resolvedFormData[field.key]) ? resolvedFormData[field.key] : [];
+          const hasPendingFiles = list.some(
+            (att) => att && att.type !== "link" && !att.url && att.file && typeof att.file !== "string"
+          );
+          if (hasPendingFiles) {
+            setSavePhase("uploading");
+            const uploadedList = await uploadAttachments(list, supabase, {
+              onProgress: (progress) => setUploadProgress(progress),
+            });
+            resolvedFormData[field.key] = uploadedList;
+            setFormData((prev) => ({ ...prev, [field.key]: uploadedList }));
+          }
+        }
+      }
+
+      setSavePhase("saving");
+      await onSubmit(resolvedFormData);
+      onClose();
+    } catch (err) {
+      setSubmitError(err?.message || "Failed to save. Please try again.");
+    } finally {
+      setIsSubmitting(false);
+      setSavePhase("");
+    }
   }
 
   function handleMultiSelectToggle(key, value) {
@@ -67,38 +137,12 @@ export default function AdminFormDrawer({ isOpen, onClose, onSubmit, title, fiel
     });
   }
 
-  function handleAddAttachment(fieldKey) {
-    setFormData((prev) => {
-      const arr = prev[fieldKey] || [];
-      return {
-        ...prev,
-        [fieldKey]: [
-          ...arr,
-          { type: "upload", name: "", file: null, url: "" }
-        ]
-      };
-    });
-  }
-
-  function handleUpdateAttachment(fieldKey, index, keyOrUpdates, value) {
-    setFormData((prev) => {
-      const arr = [...(prev[fieldKey] || [])];
-      if (typeof keyOrUpdates === "object" && keyOrUpdates !== null) {
-        arr[index] = { ...arr[index], ...keyOrUpdates };
-      } else {
-        arr[index] = { ...arr[index], [keyOrUpdates]: value };
-      }
-      return { ...prev, [fieldKey]: arr };
-    });
-  }
-
-  function handleRemoveAttachment(fieldKey, index) {
-    setFormData((prev) => {
-      const arr = [...(prev[fieldKey] || [])];
-      arr.splice(index, 1);
-      return { ...prev, [fieldKey]: arr };
-    });
-  }
+  const progressPercent =
+    savePhase === "saving"
+      ? 95
+      : savePhase === "uploading"
+      ? Math.max(10, Math.round((uploadProgress.completed / Math.max(uploadProgress.total, 1)) * 85))
+      : 0;
 
   return (
     <>
@@ -107,7 +151,9 @@ export default function AdminFormDrawer({ isOpen, onClose, onSubmit, title, fiel
         className={`fixed inset-0 z-[70] bg-black/40 transition-opacity duration-300 ${
           isOpen ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
         }`}
-        onClick={onClose}
+        onClick={() => {
+          if (!isSubmitting) onClose();
+        }}
       />
 
       {/* Drawer */}
@@ -122,21 +168,25 @@ export default function AdminFormDrawer({ isOpen, onClose, onSubmit, title, fiel
             {isEditing ? `Edit ${title}` : `Add ${title}`}
           </h2>
           <button
+            type="button"
+            disabled={isSubmitting}
             onClick={onClose}
-            className="p-1.5 rounded-lg text-zinc-400 dark:text-zinc-600 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+            className="p-1.5 rounded-lg text-zinc-400 dark:text-zinc-600 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors disabled:opacity-40 disabled:pointer-events-none"
           >
             <X size={18} />
           </button>
         </div>
 
         {/* Form */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-5 space-y-4">
+        <form id="admin-drawer-form" onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-5 space-y-4">
           {fields.map((field) => (
             <div key={field.key}>
-              <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
-                {field.label}
-                {field.required && <span className="text-red-500 ml-0.5">*</span>}
-              </label>
+              {field.type !== "attachments" && (
+                <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  {field.label}
+                  {field.required && <span className="text-red-500 ml-0.5">*</span>}
+                </label>
+              )}
 
               {field.type === "textarea" ? (
                 <textarea
@@ -214,96 +264,13 @@ export default function AdminFormDrawer({ isOpen, onClose, onSubmit, title, fiel
                   )}
                 </div>
               ) : field.type === "attachments" ? (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-                      Attachments List
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleAddAttachment(field.key)}
-                      className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"
-                    >
-                      + Add Attachment
-                    </button>
-                  </div>
-                  
-                  {(formData[field.key] || []).length === 0 ? (
-                    <div className="text-center py-4 border border-dashed border-zinc-200 dark:border-zinc-800 rounded-lg text-xs text-zinc-400 dark:text-zinc-650">
-                      No attachments added yet.
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      {(formData[field.key] || []).map((att, index) => (
-                        <div
-                          key={index}
-                          className="p-3 border border-zinc-200 dark:border-zinc-800 rounded-xl bg-zinc-50/50 dark:bg-zinc-900/30 space-y-2 relative group"
-                        >
-                          <div className="flex items-center gap-2 justify-between">
-                            <select
-                              value={att.type || "upload"}
-                              onChange={(e) => handleUpdateAttachment(field.key, index, "type", e.target.value)}
-                              className="text-[10px] font-semibold bg-transparent border-none outline-none text-zinc-600 dark:text-zinc-400 cursor-pointer"
-                            >
-                              <option value="upload">File Upload</option>
-                              <option value="link">Web Link</option>
-                            </select>
-
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveAttachment(field.key, index)}
-                              className="text-red-500 hover:text-red-600 p-1 rounded-md hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
-                            >
-                              <X size={12} />
-                            </button>
-                          </div>
-
-                          <input
-                            type="text"
-                            value={att.name || ""}
-                            onChange={(e) => handleUpdateAttachment(field.key, index, "name", e.target.value)}
-                            placeholder="Label/Name (e.g. Lab sheet)"
-                            className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none focus:border-indigo-500 dark:focus:border-indigo-400 transition-colors"
-                          />
-
-                          {att.type === "link" ? (
-                            <input
-                              type="text"
-                              value={att.url || ""}
-                              onChange={(e) => handleUpdateAttachment(field.key, index, "url", e.target.value)}
-                              placeholder="Link URL (https://...)"
-                              className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none focus:border-indigo-500 dark:focus:border-indigo-400 transition-colors"
-                            />
-                          ) : (
-                            <div className="flex items-center gap-2">
-                              <label className="flex items-center gap-1.5 px-2 py-1 rounded bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-[11px] text-zinc-500 dark:text-zinc-400 hover:border-indigo-400 dark:hover:border-indigo-500 cursor-pointer transition-colors">
-                                <Upload size={10} />
-                                <span>Choose File</span>
-                                <input
-                                  type="file"
-                                  className="hidden"
-                                  onChange={(e) => {
-                                    const file = e.target.files?.[0];
-                                    if (file) {
-                                      const updates = { file };
-                                      if (!att.name) {
-                                        updates.name = file.name;
-                                      }
-                                      handleUpdateAttachment(field.key, index, updates);
-                                    }
-                                  }}
-                                />
-                              </label>
-                              <span className="text-[10px] text-zinc-400 dark:text-zinc-600 truncate max-w-[150px]">
-                                {att.file?.name || (att.url ? att.url.split("/").pop().split("?")[0] : "No file")}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                <AttachmentsField
+                  value={formData[field.key] || []}
+                  onChange={(next) => handleChange(field.key, next)}
+                  disabled={isSubmitting}
+                  label={field.label}
+                  required={field.required}
+                />
               ) : (
                 <input
                   type={field.type || "text"}
@@ -318,21 +285,65 @@ export default function AdminFormDrawer({ isOpen, onClose, onSubmit, title, fiel
           ))}
         </form>
 
+        {/* Inline Error & Progress Strip */}
+        {(submitError || isSubmitting) && (
+          <div className="px-5 py-2.5 border-t border-zinc-200 dark:border-zinc-800/60 bg-zinc-50/80 dark:bg-zinc-900/80 space-y-2 shrink-0">
+            {submitError && (
+              <div className="flex items-start gap-2 text-xs text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 rounded-lg px-3 py-2">
+                <AlertCircle size={14} className="shrink-0 mt-0.5" />
+                <span>{submitError}</span>
+              </div>
+            )}
+            {isSubmitting && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-medium text-zinc-600 dark:text-zinc-300">
+                  <span className="flex items-center gap-1.5">
+                    <Loader2 size={13} className="animate-spin text-indigo-600 dark:text-indigo-400" />
+                    {savePhase === "uploading"
+                      ? `Uploading ${uploadProgress.completed} of ${uploadProgress.total} files...`
+                      : "Saving to database..."}
+                  </span>
+                  <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
+                    Please wait
+                  </span>
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full bg-indigo-600 dark:bg-indigo-500 transition-all duration-300 ${
+                      savePhase === "saving" ? "animate-pulse" : ""
+                    }`}
+                    style={{ width: `${progressPercent}%` }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Footer */}
         <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-zinc-200 dark:border-zinc-800/60 shrink-0">
           <button
             type="button"
+            disabled={isSubmitting}
             onClick={onClose}
-            className="px-4 py-2 rounded-lg text-sm font-medium text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+            className="px-4 py-2 rounded-lg text-sm font-medium text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors disabled:opacity-40 disabled:pointer-events-none"
           >
             Cancel
           </button>
           <button
             type="submit"
-            onClick={handleSubmit}
-            className="px-4 py-2 rounded-lg text-sm font-medium bg-indigo-600 dark:bg-indigo-500 text-white hover:bg-indigo-700 dark:hover:bg-indigo-600 transition-colors shadow-sm"
+            form="admin-drawer-form"
+            disabled={isSubmitting}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-indigo-600 dark:bg-indigo-500 text-white hover:bg-indigo-700 dark:hover:bg-indigo-600 transition-colors shadow-sm disabled:opacity-60 disabled:pointer-events-none"
           >
-            {isEditing ? "Save Changes" : "Add Item"}
+            {isSubmitting && <Loader2 size={14} className="animate-spin" />}
+            {isSubmitting
+              ? savePhase === "uploading"
+                ? `Uploading ${uploadProgress.completed}/${uploadProgress.total}...`
+                : "Saving..."
+              : isEditing
+              ? "Save Changes"
+              : "Add Item"}
           </button>
         </div>
       </div>

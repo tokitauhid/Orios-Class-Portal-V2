@@ -5,7 +5,7 @@ import { useSubjectColors } from "@/lib/SubjectContext";
 import { createClient } from "@/lib/supabase/client";
 import AdminCrudPage from "@/components/admin/AdminCrudPage";
 import { FileText } from "lucide-react";
-import { uploadFile } from "@/lib/download";
+import { serializeAttachments } from "@/lib/download";
 
 const extMap = {
   pdf: "pdf",
@@ -125,127 +125,91 @@ export default function AdminNotesPage() {
     { key: "title", label: "Title", type: "text", required: true, placeholder: "Note title" },
     { key: "description", label: "Description", type: "textarea", placeholder: "Brief description" },
     { key: "subjectId", label: "Subject", type: "select", required: true, options: subjectOptions },
-    { key: "attachments", label: "Attachments", type: "attachments" },
+    { key: "attachments", label: "Attachments", type: "attachments", required: true },
   ], [subjectOptions]);
 
   const handleAdd = async (formData) => {
-    try {
-      const finalAttachments = [];
-      for (const att of (formData.attachments || [])) {
-        let url = att.url || "";
-        if (att.file && typeof att.file !== "string") {
-          url = await uploadFile(att.file, supabase);
-        }
-        if (url) {
-          finalAttachments.push({
-            name: att.name || "Attachment",
-            url,
-            type: att.type || (url.includes("/storage/v1/object/public/") ? "upload" : "link"),
-          });
-        }
-      }
+    const finalAttachments = serializeAttachments(formData.attachments || []);
 
-      if (finalAttachments.length === 0) {
-        alert("Please add at least one attachment.");
-        return;
-      }
-
-      const finalUrl = finalAttachments[0].url;
-      const noteType = getFileType(null, finalUrl, true);
-
-      const { data: inserted, error } = await supabase
-        .from("notes")
-        .insert([{
-          title: formData.title,
-          description: formData.description || "",
-          subject_id: formData.subjectId,
-          type: noteType,
-          url: finalUrl,
-          attachments: finalAttachments,
-        }])
-        .select()
-        .single();
-
-      if (error) throw error;
-
-      setData((prev) => [
-        {
-          id: inserted.id,
-          title: inserted.title,
-          description: inserted.description,
-          subjectId: inserted.subject_id,
-          type: inserted.type,
-          url: inserted.url,
-          attachments: inserted.attachments || [],
-          date: new Date(inserted.created_at).toISOString().split("T")[0],
-        },
-        ...prev,
-      ]);
-    } catch (err) {
-      alert(err.message || "Failed to add note");
+    if (finalAttachments.length === 0) {
+      throw new Error("Please add at least one attachment.");
     }
+
+    const finalUrl = finalAttachments[0].url;
+    const noteType = getFileType(null, finalUrl, true);
+
+    const { data: inserted, error } = await supabase
+      .from("notes")
+      .insert([{
+        title: formData.title,
+        description: formData.description || "",
+        subject_id: formData.subjectId,
+        type: noteType,
+        url: finalUrl,
+        attachments: finalAttachments,
+      }])
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    setData((prev) => [
+      {
+        id: inserted.id,
+        title: inserted.title,
+        description: inserted.description,
+        subjectId: inserted.subject_id,
+        type: inserted.type,
+        url: inserted.url,
+        attachments: inserted.attachments || [],
+        date: new Date(inserted.created_at).toISOString().split("T")[0],
+      },
+      ...prev,
+    ]);
   };
 
   const handleUpdate = async (formData) => {
-    try {
-      const finalAttachments = [];
-      for (const att of (formData.attachments || [])) {
-        let url = att.url || "";
-        if (att.file && typeof att.file !== "string") {
-          url = await uploadFile(att.file, supabase);
-        }
-        if (url) {
-          finalAttachments.push({
-            name: att.name || "Attachment",
-            url,
-            type: att.type || (url.includes("/storage/v1/object/public/") ? "upload" : "link"),
-          });
-        }
-      }
+    const finalAttachments = serializeAttachments(formData.attachments || []);
 
-      if (finalAttachments.length === 0) {
-        alert("Please add at least one attachment.");
-        return;
-      }
-
-      const finalUrl = finalAttachments[0].url;
-      const noteType = getFileType(null, finalUrl, true);
-
-      const { data: updated, error } = await supabase
-        .from("notes")
-        .update({
-          title: formData.title,
-          description: formData.description || "",
-          subject_id: formData.subjectId,
-          type: noteType,
-          url: finalUrl,
-          attachments: finalAttachments,
-        })
-        .eq("id", formData.id)
-        .select()
-        .single();
-
-      if (error) throw error;
-
-      setData((prev) =>
-        prev.map((n) =>
-          n.id === formData.id
-            ? {
-                id: updated.id,
-                title: updated.title,
-                description: updated.description,
-                subjectId: updated.subject_id,
-                type: updated.type,
-                url: updated.url,
-                attachments: updated.attachments || [],
-                date: new Date(updated.created_at).toISOString().split("T")[0],
-              }
-            : n
-        )
-      );
-    } catch (err) {
-      alert(err.message || "Failed to update note");
+    if (finalAttachments.length === 0) {
+      throw new Error("Please add at least one attachment.");
     }
+
+    const finalUrl = finalAttachments[0].url;
+    const noteType = getFileType(null, finalUrl, true);
+
+    const { data: updated, error } = await supabase
+      .from("notes")
+      .update({
+        title: formData.title,
+        description: formData.description || "",
+        subject_id: formData.subjectId,
+        type: noteType,
+        url: finalUrl,
+        attachments: finalAttachments,
+      })
+      .eq("id", formData.id)
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    setData((prev) =>
+      prev.map((n) =>
+        n.id === formData.id
+          ? {
+              id: updated.id,
+              title: updated.title,
+              description: updated.description,
+              subjectId: updated.subject_id,
+              type: updated.type,
+              url: updated.url,
+              attachments: updated.attachments || [],
+              date: new Date(updated.created_at).toISOString().split("T")[0],
+            }
+          : n
+      )
+    );
   };
 
   const handleDelete = async (item) => {

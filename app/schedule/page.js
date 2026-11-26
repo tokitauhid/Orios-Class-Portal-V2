@@ -3,6 +3,7 @@
 import { useState, useMemo, useEffect } from "react";
 import { useSubjectColors } from "@/lib/SubjectContext";
 import { createClient } from "@/lib/supabase/client";
+import { resolveExamAttachments } from "@/lib/download";
 import {
   getTodayName,
   getNextClass,
@@ -42,8 +43,8 @@ export default function SchedulePage() {
           supabase.from("assignments").select("*"),
           supabase.from("lab_reports").select("*"),
           supabase.from("exams").select("*"),
-          supabase.from("notes").select("id, title, url"),
-          supabase.from("files").select("id, name, url"),
+          supabase.from("notes").select("id, title, url, attachments"),
+          supabase.from("files").select("id, name, url, attachments"),
           supabase.from("time_slots").select("*").order("sort_order", { ascending: true }),
         ]);
 
@@ -121,25 +122,12 @@ export default function SchedulePage() {
 
         // Map Exams
         const mappedExams = dbExams.map((e) => {
-          let fileUrl = "";
-          let resourceTitle = "";
-          if (e.resource_type === "note") {
-            const res = dbNotes.find((n) => n.id === e.resource_id);
-            fileUrl = res?.url || "";
-            resourceTitle = res?.title || "";
-          } else if (e.resource_type === "assignment") {
-            const res = dbAssignments.find((a) => a.id === e.resource_id);
-            fileUrl = res?.file_url || "";
-            resourceTitle = res?.title || "";
-          } else if (e.resource_type === "lab_report") {
-            const res = dbLabReports.find((l) => l.id === e.resource_id);
-            fileUrl = res?.file_url || "";
-            resourceTitle = res?.title || "";
-          } else if (e.resource_type === "file") {
-            const res = dbFiles.find((f) => f.id === e.resource_id);
-            fileUrl = res?.url || "";
-            resourceTitle = res?.name || "";
-          }
+          const resolved = resolveExamAttachments(e, {
+            notes: dbNotes,
+            assignments: dbAssignments,
+            labReports: dbLabReports,
+            files: dbFiles,
+          });
 
           return {
             id: e.id,
@@ -149,8 +137,9 @@ export default function SchedulePage() {
             examDate: e.exam_date,
             resourceType: e.resource_type,
             resourceId: e.resource_id,
-            fileUrl,
-            resourceTitle: resourceTitle || e.title,
+            fileUrl: resolved.fileUrl,
+            attachments: resolved.attachments,
+            resourceTitle: resolved.resourceTitle,
           };
         });
         setExams(mappedExams);

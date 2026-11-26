@@ -5,7 +5,7 @@ import { useSubjectColors } from "@/lib/SubjectContext";
 import { createClient } from "@/lib/supabase/client";
 import AdminCrudPage from "@/components/admin/AdminCrudPage";
 import { FlaskConical } from "lucide-react";
-import { uploadFile } from "@/lib/download";
+import { serializeAttachments } from "@/lib/download";
 
 export default function AdminLabReportsPage() {
   const { subjects, getSubject, isLoading: subjectsLoading } = useSubjectColors();
@@ -111,115 +111,81 @@ export default function AdminLabReportsPage() {
   ], [subjectOptions]);
 
   const handleAdd = async (formData) => {
-    try {
-      const finalAttachments = [];
-      for (const att of (formData.attachments || [])) {
-        let url = att.url || "";
-        if (att.file && typeof att.file !== "string") {
-          url = await uploadFile(att.file, supabase);
-        }
-        if (url) {
-          finalAttachments.push({
-            name: att.name || "Attachment",
-            url,
-            type: att.type || (url.includes("/storage/v1/object/public/") ? "upload" : "link"),
-          });
-        }
-      }
-      const finalFileUrl = finalAttachments[0]?.url || "";
+    const finalAttachments = serializeAttachments(formData.attachments || []);
+    const finalFileUrl = finalAttachments[0]?.url || "";
 
-      const { data: inserted, error } = await supabase
-        .from("lab_reports")
-        .insert([{
-          title: formData.title,
-          description: formData.description || "",
-          subject_id: formData.subjectId,
-          lab_number: Number(formData.labNumber),
-          due_date: formData.dueDate ? new Date(formData.dueDate).toISOString() : null,
-          status: formData.status,
-          file_url: finalFileUrl,
-          attachments: finalAttachments,
-        }])
-        .select()
-        .single();
+    const { data: inserted, error } = await supabase
+      .from("lab_reports")
+      .insert([{
+        title: formData.title,
+        description: formData.description || "",
+        subject_id: formData.subjectId,
+        lab_number: Number(formData.labNumber),
+        due_date: formData.dueDate ? new Date(formData.dueDate).toISOString() : null,
+        status: formData.status,
+        file_url: finalFileUrl,
+        attachments: finalAttachments,
+      }])
+      .select()
+      .single();
 
-      if (error) throw error;
+    if (error) throw error;
 
-      setData((prev) => [
-        {
-          id: inserted.id,
-          title: inserted.title,
-          description: inserted.description,
-          subjectId: inserted.subject_id,
-          labNumber: inserted.lab_number,
-          dueDate: inserted.due_date ? new Date(inserted.due_date).toISOString().split("T")[0] : "",
-          status: inserted.status,
-          file: inserted.file_url,
-          attachments: inserted.attachments || [],
-        },
-        ...prev,
-      ]);
-    } catch (err) {
-      alert(err.message || "Failed to add lab report");
-    }
+    setData((prev) => [
+      {
+        id: inserted.id,
+        title: inserted.title,
+        description: inserted.description,
+        subjectId: inserted.subject_id,
+        labNumber: inserted.lab_number,
+        dueDate: inserted.due_date ? new Date(inserted.due_date).toISOString().split("T")[0] : "",
+        status: inserted.status,
+        file: inserted.file_url,
+        attachments: inserted.attachments || [],
+      },
+      ...prev,
+    ]);
   };
 
   const handleUpdate = async (formData) => {
-    try {
-      const finalAttachments = [];
-      for (const att of (formData.attachments || [])) {
-        let url = att.url || "";
-        if (att.file && typeof att.file !== "string") {
-          url = await uploadFile(att.file, supabase);
-        }
-        if (url) {
-          finalAttachments.push({
-            name: att.name || "Attachment",
-            url,
-            type: att.type || (url.includes("/storage/v1/object/public/") ? "upload" : "link"),
-          });
-        }
-      }
-      const finalFileUrl = finalAttachments[0]?.url || "";
+    const finalAttachments = serializeAttachments(formData.attachments || []);
+    const finalFileUrl = finalAttachments[0]?.url || "";
 
-      const { data: updated, error } = await supabase
-        .from("lab_reports")
-        .update({
-          title: formData.title,
-          description: formData.description || "",
-          subject_id: formData.subjectId,
-          lab_number: Number(formData.labNumber),
-          due_date: formData.dueDate ? new Date(formData.dueDate).toISOString() : null,
-          status: formData.status,
-          file_url: finalFileUrl,
-          attachments: finalAttachments,
-        })
-        .eq("id", formData.id)
-        .select()
-        .single();
+    const { data: updated, error } = await supabase
+      .from("lab_reports")
+      .update({
+        title: formData.title,
+        description: formData.description || "",
+        subject_id: formData.subjectId,
+        lab_number: Number(formData.labNumber),
+        due_date: formData.dueDate ? new Date(formData.dueDate).toISOString() : null,
+        status: formData.status,
+        file_url: finalFileUrl,
+        attachments: finalAttachments,
+      })
+      .eq("id", formData.id)
+      .select()
+      .single();
 
-      if (error) throw error;
+    if (error) throw error;
 
-      setData((prev) =>
-        prev.map((l) =>
-          l.id === formData.id
-            ? {
-                id: updated.id,
-                title: updated.title,
-                description: updated.description,
-                subjectId: updated.subject_id,
-                labNumber: updated.lab_number,
-                dueDate: updated.due_date ? new Date(updated.due_date).toISOString().split("T")[0] : "",
-                status: updated.status,
-                file: updated.file_url,
-                attachments: updated.attachments || [],
-              }
-            : l
-        )
-      );
-    } catch (err) {
-      alert(err.message || "Failed to update lab report");
-    }
+    setData((prev) =>
+      prev.map((l) =>
+        l.id === formData.id
+          ? {
+              id: updated.id,
+              title: updated.title,
+              description: updated.description,
+              subjectId: updated.subject_id,
+              labNumber: updated.lab_number,
+              dueDate: updated.due_date ? new Date(updated.due_date).toISOString().split("T")[0] : "",
+              status: updated.status,
+              file: updated.file_url,
+              attachments: updated.attachments || [],
+            }
+          : l
+      )
+    );
   };
 
   const handleDelete = async (item) => {
