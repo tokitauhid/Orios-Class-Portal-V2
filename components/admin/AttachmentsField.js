@@ -113,16 +113,28 @@ export default function AttachmentsField({
 
       {/* Dropzone + Multi-file Browse */}
       <div
+        role="button"
+        tabIndex={disabled ? -1 : 0}
+        aria-disabled={disabled}
+        onClick={() => {
+          if (!disabled) fileInputRef.current?.click();
+        }}
+        onKeyDown={(e) => {
+          if (!disabled && (e.key === "Enter" || e.key === " ")) {
+            e.preventDefault();
+            fileInputRef.current?.click();
+          }
+        }}
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className={`rounded-xl border-2 border-dashed px-4 py-5 text-center transition-colors ${
+        className={`group rounded-xl border-2 border-dashed px-4 py-5 text-center transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500/30 ${
           disabled
             ? "opacity-60 pointer-events-none border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/20"
             : isDragging
-            ? "border-indigo-500 bg-indigo-50/60 dark:bg-indigo-500/10"
-            : "border-zinc-300 dark:border-zinc-700 bg-zinc-50/60 dark:bg-zinc-800/30 hover:border-indigo-400 dark:hover:border-indigo-500"
+            ? "cursor-pointer border-indigo-500 bg-indigo-50/60 dark:bg-indigo-500/10"
+            : "cursor-pointer border-zinc-300 dark:border-zinc-700 bg-zinc-50/60 dark:bg-zinc-800/30 hover:border-indigo-400 dark:hover:border-indigo-500"
         }`}
       >
         <input
@@ -139,19 +151,14 @@ export default function AttachmentsField({
           }}
         />
         <div className="flex flex-col items-center gap-1.5">
-          <div className="w-9 h-9 rounded-lg bg-indigo-100 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+          <div className="w-9 h-9 rounded-lg bg-indigo-100 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center group-hover:scale-105 transition-transform">
             <Upload size={16} />
           </div>
           <p className="text-xs text-zinc-600 dark:text-zinc-400">
             Drag & drop files here, or{" "}
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => fileInputRef.current?.click()}
-              className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline disabled:opacity-50"
-            >
+            <span className="font-semibold text-indigo-600 dark:text-indigo-400 group-hover:underline">
               browse files
-            </button>
+            </span>
           </p>
           <p className="text-[11px] text-zinc-400 dark:text-zinc-500">
             Select multiple files at once
